@@ -48,9 +48,6 @@ reg [15:0] regB;
 reg[7:0] addler_data;
 reg [7:0] bitmask;
 reg addler_flag;
-
-// New tracking variable to handle word transitions
-reg word_transition;
   
 initial begin
     programming_reset <= 1;
@@ -138,16 +135,7 @@ always @(negedge clk or negedge reset) begin
     end else begin
         case(state)
             TRANSMIT: begin
-                // Check for word boundary - the last bit of each word
-                if (count_value_write == 31 && word_transition) begin
-                    // At a word boundary transition, maintain bit high value
-                    // This is the key fix - at word boundaries, we need to ensure
-                    // the last bit is preserved
-                    fpga_head <= 1'b1;
-                end else begin
-                    // Normal bit shifting
-                    fpga_head <= temp[31];
-                end
+                fpga_head <= temp[31];
             end
             READ: begin
                 fpga_head <= fpga_tail;
@@ -173,13 +161,11 @@ always @(negedge clk or negedge reset) begin
         regB = 0;
         post_checksum_reg = 0;
         addler_flag <= 0;
-        word_transition <= 0;
     end
     case (state)
         IDLE: begin
             bitstream_count <= 0;
             transmission_begin = 0;
-            word_transition <= 0;
             if(!bitstream_complt && FCB_control_reg[0] == 1) 
                 state <= WAIT;
             else if(FCB_control_reg[0] && FCB_control_reg[1]) 
@@ -199,19 +185,11 @@ always @(negedge clk or negedge reset) begin
         end
         
         WAIT: begin
-            // Reset word transition flag when entering WAIT
-            word_transition <= 0;
-            
             if (wb_we && wb_address == 3'b001) begin 
                 transmission_begin <= 1;
                 state <= TRANSMIT;
                 programming_reset <= 0;
-                
-                // Loading a new word - check if this is MSB of first word has high bit
-                if ((wb_data_in[31] == 1'b1) && (wb_select[3])) begin
-                    word_transition <= 1;  // Mark that we have a high MSB
-                end
-                
+
                 if (wb_select[0]) temp[7:0] <= wb_data_in[7:0];
                 if (wb_select[1]) temp[15:8] <= wb_data_in[15:8];
                 if (wb_select[2]) temp[23:16] <= wb_data_in[23:16];
@@ -232,13 +210,6 @@ always @(negedge clk or negedge reset) begin
             if(count_value_write != 32) begin
                 count_value_write <= count_value_write + 1;
                 bitstream_count <= bitstream_count + 1;
-            end
-            
-            // Special handling for the word boundaries at 992, 1408, and 1920
-            // These correspond to words 31, 44, and 60
-            if (bitstream_count == 991 || bitstream_count == 1407 || bitstream_count == 1919) begin
-                // We're at the bit just before a key transition - set flag
-                word_transition <= 1;
             end
             
             if(bitstream_count == Bitstream_lenght_reg) begin
